@@ -1,35 +1,15 @@
-/**
- * 搜索框组件
- * 支持站内搜索和站外搜索引擎跳转
- */
-
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Paper,
-  InputBase,
-  IconButton,
-  Box,
-  ToggleButtonGroup,
-  ToggleButton,
-  Menu,
-  MenuItem,
-  Tooltip,
-  Avatar,
-  ListItemIcon,
-  ListItemText,
-  Divider,
-  Chip,
-} from '@mui/material';
-import {
-  Search as SearchIcon,
-  Close as CloseIcon,
-  TravelExplore as GlobalIcon,
-  HomeWork as LocalIcon,
-  ExpandMore as ExpandMoreIcon,
-  Check as CheckIcon,
-} from '@mui/icons-material';
-import SearchResultPanel from './SearchResultPanel';
-import { searchInternal, type SearchResultItem } from '../utils/search';
+  Search,
+  Globe,
+  X,
+  ChevronDown,
+  Check,
+  Folder,
+  ArrowUpRight,
+  CornerDownLeft,
+} from 'lucide-react';
+import type { Group, Site } from '../API/http';
 import {
   SEARCH_ENGINES,
   getDefaultSearchEngine,
@@ -39,322 +19,464 @@ import {
   normalizeUrl,
   type SearchEngine,
 } from '../config/searchEngines';
-import type { Group, Site } from '../API/http';
+import { searchInternal, type SearchResultItem } from '../utils/search';
+import { getDisplayHost } from '../utils/avatar';
 
 interface SearchBoxProps {
   groups: Group[];
   sites: Site[];
   onInternalResultClick?: (result: SearchResultItem) => void;
+  onOpenCommandPalette?: () => void;
 }
 
 type SearchMode = 'internal' | 'external';
 
-const SearchBox: React.FC<SearchBoxProps> = ({ groups, sites, onInternalResultClick }) => {
+function HighlightText({ text, query }: { text: string; query: string }) {
+  if (!text || !query.trim()) return <>{text}</>;
+  const q = query.trim();
+  const idx = text.toLowerCase().indexOf(q.toLowerCase());
+  if (idx === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className='rounded bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]'>
+        {text.slice(idx, idx + q.length)}
+      </mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
+}
+
+function openExternalUrl(url: string) {
+  const win = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!win) {
+    // 兜底：若浏览器拦截 window.open，通过临时 <a> 触发打开
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+}
+
+export default function SearchBox({
+  groups,
+  sites,
+  onInternalResultClick,
+  onOpenCommandPalette,
+}: SearchBoxProps) {
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<SearchMode>('internal');
-  const [results, setResults] = useState<SearchResultItem[]>([]);
-  const [showResults, setShowResults] = useState(false);
-  const [selectedEngine, setSelectedEngine] = useState<SearchEngine>(getDefaultSearchEngine());
-  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
-  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const [selectedEngine, setSelectedEngine] = useState<SearchEngine>(() => {
+    try {
+      const saved = localStorage.getItem('selectedSearchEngine');
+      return saved ? getSearchEngineByKey(saved) : getDefaultSearchEngine();
+    } catch {
+      return getDefaultSearchEngine();
+    }
+  });
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // 处理站内搜索
-  const handleInternalSearch = useCallback(
-    (searchQuery: string) => {
-      if (!searchQuery.trim()) {
-        setResults([]);
-        setShowResults(false);
+  const isMac = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  }, []);
+
+  const focusSearchInput = () => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+    setDropdownOpen(true);
+  };
+
+  // 0ms 实时本地过滤
+  const results = useMemo(() => {
+    if (mode !== 'internal' || !query.trim()) return [];
+    return searchInternal(query, groups, sites).slice(0, 12);
+  }, [mode, query, groups, sites]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query, mode]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+        setEngineMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const executeExternalSearch = (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) {
+      inputRef.current?.focus();
+      return;
+    }
+    const target = isUrl(trimmed) ? normalizeUrl(trimmed) : buildSearchUrl(selectedEngine, trimmed);
+    openExternalUrl(target);
+    setQuery('');
+    setDropdownOpen(false);
+  };
+
+  const handleSelectResult = (item: SearchResultItem, openUrl = true) => {
+    setDropdownOpen(false);
+    setQuery('');
+    if (openUrl && item.type === 'site' && item.url) {
+      openExternalUrl(item.url);
+    }
+    onInternalResultClick?.(item);
+  };
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) {
+      inputRef.current?.focus();
+      return;
+    }
+
+    if (mode === 'external') {
+      executeExternalSearch(query);
+      return;
+    }
+
+    if (results.length > 0) {
+      const chosen = results[activeIndex] ?? results[0];
+      if (chosen) {
+        handleSelectResult(chosen, true);
         return;
       }
-
-      const searchResults = searchInternal(searchQuery, groups, sites);
-      setResults(searchResults);
-      setShowResults(true);
-    },
-    [groups, sites]
-  );
-
-  // 处理输入变化（带防抖）
-  useEffect(() => {
-    if (mode === 'internal') {
-      const timer = setTimeout(() => {
-        handleInternalSearch(query);
-      }, 300); // 300ms 防抖
-
-      return () => clearTimeout(timer);
-    } else {
-      setShowResults(false);
     }
 
-    return undefined;
-  }, [query, mode, handleInternalSearch]);
-
-  // 处理站外搜索
-  const handleExternalSearch = () => {
-    if (!query.trim()) return;
-
-    let url: string;
-
-    // 如果输入看起来像 URL，直接打开
-    if (isUrl(query)) {
-      url = normalizeUrl(query);
-    } else {
-      // 否则使用选中的搜索引擎
-      url = buildSearchUrl(selectedEngine, query);
-    }
-
-    window.open(url, '_blank', 'noopener,noreferrer');
-    setQuery('');
-    setShowResults(false);
+    // 站内无匹配时，回车或点搜索按钮直接用选定搜索引擎或打开网址
+    executeExternalSearch(query);
   };
 
-  // 处理按下回车键
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // 兼容中文输入法选词，组合输入期间不抢占 Enter
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
 
-      if (mode === 'internal') {
-        // 站内搜索：如果有结果，选择第一个
-        if (results.length > 0 && results[0]) {
-          handleResultClick(results[0]);
-        }
-      } else {
-        // 站外搜索：执行搜索
-        handleExternalSearch();
-      }
-    } else if (e.key === 'Escape') {
-      // ESC 键关闭搜索结果
-      setShowResults(false);
+    if (e.key === 'Escape') {
+      setDropdownOpen(false);
+      setEngineMenuOpen(false);
       inputRef.current?.blur();
-    }
-  };
-
-  // 处理搜索模式切换
-  const handleModeChange = (_event: React.MouseEvent<HTMLElement>, newMode: SearchMode | null) => {
-    if (newMode !== null) {
-      setMode(newMode);
-      setQuery('');
-      setResults([]);
-      setShowResults(false);
-      inputRef.current?.focus();
-    }
-  };
-
-  // 处理结果点击
-  const handleResultClick = (result: SearchResultItem) => {
-    setShowResults(false);
-    setQuery('');
-
-    if (result.type === 'site' && result.url) {
-      // 打开站点 URL
-      window.open(result.url, '_blank', 'noopener,noreferrer');
+      return;
     }
 
-    // 调用外部回调（如需要滚动到该元素等）
-    onInternalResultClick?.(result);
-  };
-
-  // 处理清空输入
-  const handleClear = () => {
-    setQuery('');
-    setResults([]);
-    setShowResults(false);
-    inputRef.current?.focus();
-  };
-
-  // 处理搜索引擎选择菜单
-  const handleEngineMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
-    setAnchorEl(event.currentTarget);
-  };
-
-  const handleEngineMenuClose = () => {
-    setAnchorEl(null);
+    if (mode === 'internal' && results.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev + 1) % results.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev - 1 + results.length) % results.length);
+        return;
+      }
+      if (e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault();
+        executeExternalSearch(query);
+      }
+    }
   };
 
   const handleEngineSelect = (engine: SearchEngine) => {
     setSelectedEngine(engine);
-    handleEngineMenuClose();
-    // 保存到 localStorage
-    localStorage.setItem('selectedSearchEngine', engine.key);
+    setEngineMenuOpen(false);
+    try {
+      localStorage.setItem('selectedSearchEngine', engine.key);
+    } catch {
+      // ignore
+    }
+    inputRef.current?.focus();
   };
 
-  // 点击外部关闭搜索结果
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
-        setShowResults(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  // 从 localStorage 恢复上次选择的搜索引擎
-  useEffect(() => {
-    const savedEngineKey = localStorage.getItem('selectedSearchEngine');
-    if (savedEngineKey) {
-      const engine = getSearchEngineByKey(savedEngineKey);
-      if (engine) {
-        setSelectedEngine(engine);
-      }
-    }
-  }, []);
-
-  // 全局快捷键支持 (Ctrl+K / Cmd+K)
-  useEffect(() => {
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+K (Windows/Linux) 或 Cmd+K (Mac)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-    };
-
-    document.addEventListener('keydown', handleGlobalKeyDown);
-    return () => document.removeEventListener('keydown', handleGlobalKeyDown);
-  }, []);
+  const showResultPanel = mode === 'internal' && dropdownOpen && query.trim().length > 0;
 
   return (
-    <Box ref={searchBoxRef} sx={{ position: 'relative', width: '100%', maxWidth: 800, mx: 'auto' }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        {/* 搜索模式切换 - 移到外侧 */}
-        <ToggleButtonGroup
-          value={mode}
-          exclusive
-          onChange={handleModeChange}
-          size='small'
-          sx={{ flexShrink: 0 }}
-        >
-          <ToggleButton value='internal' aria-label='站内搜索'>
-            <Tooltip title='站内搜索'>
-              <LocalIcon fontSize='small' />
-            </Tooltip>
-          </ToggleButton>
-          <ToggleButton value='external' aria-label='站外搜索'>
-            <Tooltip title='站外搜索'>
-              <GlobalIcon fontSize='small' />
-            </Tooltip>
-          </ToggleButton>
-        </ToggleButtonGroup>
-
-        <Paper
-          elevation={2}
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            p: 0.5,
-            borderRadius: 3,
-            transition: 'all 0.3s',
-            flex: 1,
-            '&:focus-within': {
-              boxShadow: (theme) => `0 0 0 2px ${theme.palette.primary.main}`,
-            },
-          }}
-        >
-          {/* 搜索引擎选择器（仅站外模式） */}
-          {mode === 'external' && (
-            <>
-              <Tooltip title={`当前: ${selectedEngine.name}`}>
-                <IconButton size='small' onClick={handleEngineMenuOpen} sx={{ p: 0.5, ml: 0.5 }}>
-                  {selectedEngine.icon ? (
-                    <Avatar
-                      src={selectedEngine.icon}
-                      sx={{ width: 24, height: 24 }}
-                      alt={selectedEngine.name}
-                    />
-                  ) : (
-                    <SearchIcon fontSize='small' />
-                  )}
-                  <ExpandMoreIcon fontSize='small' />
-                </IconButton>
-              </Tooltip>
-              <Menu anchorEl={anchorEl} open={Boolean(anchorEl)} onClose={handleEngineMenuClose}>
-                {SEARCH_ENGINES.map((engine) => (
-                  <MenuItem
-                    key={engine.key}
-                    onClick={() => handleEngineSelect(engine)}
-                    selected={engine.key === selectedEngine.key}
-                  >
-                    <ListItemIcon>
-                      {engine.icon ? (
-                        <Avatar
-                          src={engine.icon}
-                          sx={{ width: 24, height: 24 }}
-                          alt={engine.name}
-                        />
-                      ) : (
-                        <SearchIcon fontSize='small' />
-                      )}
-                    </ListItemIcon>
-                    <ListItemText>{engine.name}</ListItemText>
-                    {engine.key === selectedEngine.key && (
-                      <CheckIcon fontSize='small' color='primary' />
-                    )}
-                  </MenuItem>
-                ))}
-              </Menu>
-              <Divider orientation='vertical' flexItem sx={{ mx: 1 }} />
-            </>
-          )}
-
-          {/* 搜索输入框 */}
-          <InputBase
-            ref={inputRef}
-            placeholder={
+    <div ref={containerRef} className='relative mx-auto w-full max-w-2xl'>
+      <form
+        onSubmit={handleFormSubmit}
+        role='search'
+        className='bento-surface flex h-12 items-center gap-2 rounded-2xl px-2 pr-2 transition-all focus-within:border-[var(--accent)]/75 focus-within:ring-4 focus-within:ring-[var(--accent-ring)] sm:h-[52px] sm:px-2.5 sm:pr-2.5'
+      >
+        {/* 站内 / 网页 紧凑切换 */}
+        <div className='flex shrink-0 items-center rounded-xl bg-[var(--bg-muted)] p-0.5'>
+          <button
+            type='button'
+            onClick={() => {
+              setMode('internal');
+              setEngineMenuOpen(false);
+              setDropdownOpen(true);
+              inputRef.current?.focus();
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition sm:px-2.5 ${
               mode === 'internal'
-                ? '搜索站点、分组...'
-                : `使用 ${selectedEngine.name} 搜索或输入网址...`
-            }
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-            sx={{ ml: 1, flex: 1 }}
-            inputProps={{ 'aria-label': '搜索' }}
-            autoComplete='off'
-          />
-
-          {/* 模式标签 */}
-          {query && (
-            <Chip
-              label={mode === 'internal' ? '站内' : '站外'}
-              size='small'
-              color={mode === 'internal' ? 'secondary' : 'primary'}
-              sx={{ mr: 1 }}
-            />
-          )}
-
-          {/* 清空按钮 */}
-          {query && (
-            <IconButton size='small' onClick={handleClear} sx={{ mr: 0.5 }}>
-              <CloseIcon fontSize='small' />
-            </IconButton>
-          )}
-
-          {/* 搜索按钮 */}
-          <IconButton
-            size='small'
-            onClick={mode === 'external' ? handleExternalSearch : undefined}
-            disabled={!query.trim()}
-            sx={{ mr: 0.5 }}
+                ? 'bg-[var(--bg-surface)] text-stone-900 shadow-2xs dark:bg-[#2d2b27] dark:text-[#f2f0eb]'
+                : 'text-stone-600 hover:text-stone-900 dark:text-stone-300 dark:hover:text-[#f2f0eb]'
+            }`}
           >
-            <SearchIcon />
-          </IconButton>
-        </Paper>
-      </Box>
+            <Search className='h-3.5 w-3.5' />
+            <span>站内</span>
+          </button>
+          <button
+            type='button'
+            onClick={() => {
+              setMode('external');
+              setDropdownOpen(false);
+              inputRef.current?.focus();
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition sm:px-2.5 ${
+              mode === 'external'
+                ? 'bg-[var(--bg-surface)] text-stone-900 shadow-2xs dark:bg-[#2d2b27] dark:text-[#f2f0eb]'
+                : 'text-stone-600 hover:text-stone-900 dark:text-stone-300 dark:hover:text-[#f2f0eb]'
+            }`}
+          >
+            <Globe className='h-3.5 w-3.5' />
+            <span>网页</span>
+          </button>
+        </div>
 
-      {/* 站内搜索结果面板 */}
-      {mode === 'internal' && (
-        <SearchResultPanel
-          results={results}
-          query={query}
-          onResultClick={handleResultClick}
-          open={showResults}
+        {/* 站外搜索引擎选择器 */}
+        {mode === 'external' && (
+          <div className='relative shrink-0'>
+            <button
+              type='button'
+              onClick={() => setEngineMenuOpen((v) => !v)}
+              className='inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-stone-700 transition hover:bg-stone-200/60 dark:text-stone-200 dark:hover:bg-white/8'
+            >
+              <img
+                src={`/api/favicon?domain=${encodeURIComponent(selectedEngine.domain)}`}
+                alt=''
+                className='h-4 w-4 rounded-xs object-contain'
+                loading='lazy'
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                }}
+              />
+              <span className='hidden sm:inline'>{selectedEngine.name}</span>
+              <ChevronDown className='h-3 w-3 text-stone-400' />
+            </button>
+
+            {engineMenuOpen && (
+              <div className='animate-fade-in absolute top-full left-0 z-40 mt-2 w-44 overflow-hidden rounded-xl border border-stone-200/90 bg-[#fcfbf9] p-1 shadow-xl shadow-stone-900/12 dark:border-white/10 dark:bg-[#1c1b19] dark:shadow-black/55'>
+                {SEARCH_ENGINES.map((engine) => (
+                  <button
+                    key={engine.key}
+                    type='button'
+                    onClick={() => handleEngineSelect(engine)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                      engine.key === selectedEngine.key
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-stone-700 hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-white/8'
+                    }`}
+                  >
+                    <span className='flex items-center gap-2'>
+                      <img
+                        src={`/api/favicon?domain=${encodeURIComponent(engine.domain)}`}
+                        alt=''
+                        className='h-4 w-4 rounded-xs object-contain'
+                        loading='lazy'
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                      {engine.name}
+                    </span>
+                    {engine.key === selectedEngine.key && <Check className='h-3.5 w-3.5' />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 输入框 */}
+        <input
+          ref={inputRef}
+          type='search'
+          enterKeyHint='search'
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setDropdownOpen(true);
+          }}
+          onFocus={() => setDropdownOpen(true)}
+          onKeyDown={handleKeyDown}
+          placeholder={
+            mode === 'internal'
+              ? '搜索站点、分组或备注...'
+              : `${selectedEngine.name} 搜索或输入网址...`
+          }
+          autoComplete='off'
+          aria-label='搜索框'
+          className='h-full min-w-0 flex-1 bg-transparent text-sm text-stone-900 outline-none placeholder:text-stone-500 [&::-webkit-search-cancel-button]:hidden dark:text-[#f2f0eb] dark:placeholder:text-[#9c978e]'
         />
-      )}
-    </Box>
-  );
-};
 
-export default SearchBox;
+        {/* 清空按钮 */}
+        {query && (
+          <button
+            type='button'
+            onClick={() => {
+              setQuery('');
+              setDropdownOpen(false);
+              inputRef.current?.focus();
+            }}
+            aria-label='清空搜索'
+            className='shrink-0 rounded-lg p-1.5 text-stone-500 transition hover:bg-stone-200/60 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/8 dark:hover:text-stone-200'
+          >
+            <X className='h-4 w-4' />
+          </button>
+        )}
+
+        {/* 右侧主操作 */}
+        {mode === 'external' || query.trim() ? (
+          <button
+            type='submit'
+            aria-label='执行搜索'
+            className='inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-stone-900 px-3 text-xs font-medium text-[#f4f3ef] shadow-2xs transition hover:bg-stone-800 dark:bg-[#f2f0eb] dark:text-[#111110] dark:hover:bg-stone-200'
+          >
+            <Search className='h-3.5 w-3.5' />
+            <span className='hidden sm:inline'>搜索</span>
+          </button>
+        ) : (
+          <button
+            type='button'
+            onClick={() => (onOpenCommandPalette ? onOpenCommandPalette() : focusSearchInput())}
+            title={`按 /、Alt+K 或 ${isMac ? '⌘K' : 'Ctrl+K'} 打开居中搜索面板`}
+            aria-label={`打开 Spotlight 搜索面板（快捷键 /、Alt+K 或 ${isMac ? 'Command+K' : 'Ctrl+K'}）`}
+            className='mr-1 hidden shrink-0 items-center gap-1 rounded-lg border border-stone-300/80 bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[11px] font-medium text-stone-600 transition hover:border-stone-400 hover:text-stone-900 sm:inline-flex dark:border-white/12 dark:bg-white/[0.06] dark:text-stone-300 dark:hover:border-white/25 dark:hover:text-[#f2f0eb]'
+          >
+            <span>/</span>
+            <span className='opacity-40'>·</span>
+            <span>{isMac ? '⌘K' : 'Alt K'}</span>
+          </button>
+        )}
+      </form>
+
+      {/* 站内实时搜索结果面板 */}
+      {showResultPanel && (
+        <div className='animate-fade-in absolute right-0 left-0 z-40 mt-2 overflow-hidden rounded-2xl border border-stone-200/90 bg-[#fcfbf9]/96 shadow-2xl shadow-stone-900/12 backdrop-blur-xl dark:border-white/10 dark:bg-[#191917]/96 dark:shadow-black/60'>
+          {results.length > 0 ? (
+            <>
+              <ul className='max-h-80 overflow-y-auto p-1.5'>
+                {results.map((item, idx) => {
+                  const isActive = idx === activeIndex;
+                  const rowClass = `flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                    isActive
+                      ? 'bg-stone-200/65 dark:bg-white/[0.08]'
+                      : 'hover:bg-stone-100/80 dark:hover:bg-white/[0.04]'
+                  }`;
+                  const inner = (
+                    <>
+                      <div className='flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#efede7] text-stone-600 dark:bg-white/[0.07] dark:text-stone-300'>
+                        {item.type === 'group' ? (
+                          <Folder className='h-4 w-4' />
+                        ) : (
+                          <Globe className='h-4 w-4' />
+                        )}
+                      </div>
+                      <div className='min-w-0 flex-1'>
+                        <div className='flex items-center gap-2'>
+                          <span className='truncate text-sm font-medium text-stone-900 dark:text-[#f2f0eb]'>
+                            <HighlightText text={item.name} query={query} />
+                          </span>
+                          {item.type === 'site' && item.groupName && (
+                            <span className='shrink-0 rounded-md bg-stone-200/75 px-1.5 py-0.5 text-[10px] font-medium text-stone-600 dark:bg-white/10 dark:text-stone-300'>
+                              {item.groupName}
+                            </span>
+                          )}
+                          {item.type === 'group' && (
+                            <span className='shrink-0 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]'>
+                              分组
+                            </span>
+                          )}
+                        </div>
+                        {(item.description || item.url) && (
+                          <p className='mt-0.5 truncate text-xs text-stone-500 dark:text-[#a6a29a]'>
+                            <HighlightText
+                              text={item.description || getDisplayHost(item.url || '')}
+                              query={query}
+                            />
+                          </p>
+                        )}
+                      </div>
+                      <ArrowUpRight className='h-3.5 w-3.5 shrink-0 text-stone-400' />
+                    </>
+                  );
+
+                  return (
+                    <li key={`${item.type}-${item.id}`}>
+                      {item.type === 'site' && item.url ? (
+                        <a
+                          href={item.url}
+                          target='_blank'
+                          rel='noopener noreferrer'
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => handleSelectResult(item, false)}
+                          className={rowClass}
+                        >
+                          {inner}
+                        </a>
+                      ) : (
+                        <button
+                          type='button'
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => handleSelectResult(item, false)}
+                          className={rowClass}
+                        >
+                          {inner}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className='flex items-center justify-between border-t border-stone-200/70 px-3.5 py-2 text-[11px] text-stone-500 dark:border-white/8 dark:text-stone-400'>
+                <span>找到 {results.length} 个匹配结果</span>
+                <span className='hidden items-center gap-2 sm:inline-flex'>
+                  <span>↑↓ 切换</span>
+                  <span className='inline-flex items-center gap-0.5'>
+                    <CornerDownLeft className='h-3 w-3' /> 打开
+                  </span>
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className='p-2'>
+              <button
+                type='button'
+                onClick={() => executeExternalSearch(query)}
+                className='flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-stone-700 transition hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-white/8'
+              >
+                <span className='flex min-w-0 items-center gap-2.5'>
+                  <Globe className='h-4 w-4 shrink-0 text-[var(--accent)]' />
+                  <span className='truncate'>
+                    {isUrl(query)
+                      ? `直接访问 ${normalizeUrl(query)}`
+                      : `站内未找到，使用 ${selectedEngine.name} 搜索「${query.trim()}」`}
+                  </span>
+                </span>
+                <CornerDownLeft className='h-3.5 w-3.5 shrink-0 text-stone-400' />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

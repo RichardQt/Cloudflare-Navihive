@@ -1,4 +1,12 @@
-import { Group, Site, LoginResponse, ExportData, ImportResult, GroupWithSites } from './http';
+import {
+  Group,
+  Site,
+  LoginResponse,
+  ExportData,
+  ImportResult,
+  GroupWithSites,
+  BootstrapResponse,
+} from './http';
 
 // 模拟数据
 const mockGroups: Group[] = [
@@ -34,11 +42,11 @@ const mockSites: Site[] = [
     group_id: 1,
     name: 'Google',
     url: 'https://www.google.com',
-    icon: 'https://img.zhengmi.org/file/1742480539412_微信图片_20240707011628.jpg',
-    description: '搜索引擎',
+    icon: '',
+    description: '全球搜索引擎',
     notes: '',
     order_num: 1,
-    is_public: 1, // 公开站点
+    is_public: 1,
     created_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-01T00:00:00Z',
   },
@@ -47,11 +55,11 @@ const mockSites: Site[] = [
     group_id: 1,
     name: 'GitHub',
     url: 'https://github.com',
-    icon: 'https://img.zhengmi.org/file/1742480539412_微信图片_20240707011628.jpg',
-    description: '代码托管平台',
+    icon: '',
+    description: '全球代码托管与开源协作平台',
     notes: '',
     order_num: 2,
-    is_public: 1, // 公开站点
+    is_public: 1,
     created_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-01T00:00:00Z',
   },
@@ -60,37 +68,50 @@ const mockSites: Site[] = [
     group_id: 1,
     name: '私密书签',
     url: 'https://private.example.com',
-    icon: 'https://img.zhengmi.org/file/1742480539412_微信图片_20240707011628.jpg',
+    icon: '',
     description: '私密站点（仅管理员可见）',
     notes: '',
     order_num: 3,
-    is_public: 0, // 私密站点
+    is_public: 0,
     created_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-01T00:00:00Z',
   },
   {
     id: 4,
     group_id: 2,
-    name: 'Stack Overflow',
-    url: 'https://stackoverflow.com',
-    icon: 'github.png',
-    description: '技术问答社区',
+    name: 'Cloudflare',
+    url: 'https://dash.cloudflare.com',
+    icon: '',
+    description: '边缘计算、D1 数据库与全球 CDN 控制台',
     notes: '',
     order_num: 1,
-    is_public: 1, // 公开站点
+    is_public: 1,
     created_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-01T00:00:00Z',
   },
   {
     id: 5,
+    group_id: 2,
+    name: 'Stack Overflow',
+    url: 'https://stackoverflow.com',
+    icon: '',
+    description: '开发者技术问答社区',
+    notes: '',
+    order_num: 2,
+    is_public: 1,
+    created_at: '2024-01-01T00:00:00Z',
+    updated_at: '2024-01-01T00:00:00Z',
+  },
+  {
+    id: 6,
     group_id: 3,
     name: '内部工具',
     url: 'https://internal.example.com',
-    icon: 'github.png',
-    description: '公司内部工具',
+    icon: '',
+    description: '公司内部管理后台',
     notes: '',
     order_num: 1,
-    is_public: 1, // 公开站点（但属于私密分组）
+    is_public: 1,
     created_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-01T00:00:00Z',
   },
@@ -188,6 +209,18 @@ export class MockNavigationClient {
       return mockGroups.filter((g) => g.is_public === 1);
     }
     return [...mockGroups];
+  }
+
+  // 首屏聚合请求
+  async getBootstrap(): Promise<BootstrapResponse> {
+    const groups = await this.getGroupsWithSites();
+    return {
+      authenticated: this.isAuthenticated,
+      authEnabled: true,
+      authRequiredForRead: false,
+      groups,
+      configs: { ...mockConfigs },
+    };
   }
 
   // 获取所有分组及其站点 (使用 JOIN 优化,避免 N+1 查询)
@@ -362,6 +395,12 @@ export class MockNavigationClient {
   async getConfig(key: string): Promise<string | null> {
     await new Promise((resolve) => setTimeout(resolve, 200));
     return mockConfigs[key] || null;
+  }
+
+  async setConfigsBatch(entries: Record<string, string>): Promise<boolean> {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    Object.assign(mockConfigs, entries);
+    return true;
   }
 
   async setConfig(key: string, value: string): Promise<boolean> {

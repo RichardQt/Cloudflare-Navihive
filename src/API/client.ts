@@ -1,19 +1,39 @@
-import { Group, Site, LoginResponse, ExportData, ImportResult, GroupWithSites } from './http';
+import {
+  Group,
+  Site,
+  LoginResponse,
+  ExportData,
+  ImportResult,
+  GroupWithSites,
+  BootstrapResponse,
+} from './http';
 
 export class NavigationClient {
   private baseUrl: string;
-  public isAuthenticated: boolean = false; // 新增：公开认证状态
+  public isAuthenticated = false;
 
   constructor(baseUrl = '/api') {
     this.baseUrl = baseUrl;
-    // 不再使用 localStorage 存储 token，改用 HttpOnly Cookie
   }
 
-  // 检查是否已登录（通过尝试请求来判断）
   isLoggedIn(): boolean {
-    // Cookie 由浏览器自动管理，无法直接检查
-    // 需要通过 API 调用来验证
-    return true; // 实际验证在 checkAuthStatus 中
+    return this.isAuthenticated;
+  }
+
+  // 首屏聚合请求：1 次 RTT 获取认证状态 + 分组站点 + 配置
+  async getBootstrap(): Promise<BootstrapResponse> {
+    const response = await fetch(`${this.baseUrl}/bootstrap`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      throw new Error(`初始化加载失败: ${response.status}`);
+    }
+
+    const data: BootstrapResponse = await response.json();
+    this.isAuthenticated = data.authenticated === true;
+    return data;
   }
 
   // 登录API
@@ -206,6 +226,14 @@ export class NavigationClient {
     } catch {
       return null;
     }
+  }
+
+  async setConfigsBatch(entries: Record<string, string>): Promise<boolean> {
+    const response = await this.request('configs/batch', {
+      method: 'PUT',
+      body: JSON.stringify(entries),
+    });
+    return response.success;
   }
 
   async setConfig(key: string, value: string): Promise<boolean> {

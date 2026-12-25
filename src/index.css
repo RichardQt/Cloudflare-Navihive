@@ -1,3 +1,142 @@
 @import 'tailwindcss';
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    /* 浅色：温润纸感 + 炭黑墨色 + 陶土暖棕点缀 */
+    --bg-canvas: #f4f3ef;
+    --bg-surface: #fcfbf9;
+    --bg-surface-hover: #ffffff;
+    --bg-muted: #eae8e1;
+    --border-subtle: rgba(28, 25, 23, 0.085);
+    --border-strong: rgba(28, 25, 23, 0.18);
+    --text-primary: #1c1917;
+    --text-secondary: #57534e;
+    --accent: #b84a1e;
+    --accent-hover: #9f3e17;
+    --accent-soft: rgba(184, 74, 30, 0.12);
+    --accent-ring: rgba(184, 74, 30, 0.2);
+  }
+
+  .dark {
+    /* 深色：阳极氧化深石墨中性灰（去冷蓝 AI 味）+ 柔和象牙白 + 暖铜点缀 */
+    --bg-canvas: #111110;
+    --bg-surface: #191917;
+    --bg-surface-hover: #21201d;
+    --bg-muted: #242320;
+    --border-subtle: rgba(244, 242, 236, 0.085);
+    --border-strong: rgba(244, 242, 236, 0.18);
+    --text-primary: #f2f0eb;
+    --text-secondary: #a6a29a;
+    --accent: #e58555;
+    --accent-hover: #ee986c;
+    --accent-soft: rgba(229, 133, 85, 0.16);
+    --accent-ring: rgba(229, 133, 85, 0.22);
+  }
+
+  html {
+    font-family:
+      'Inter',
+      -apple-system,
+      BlinkMacSystemFont,
+      'PingFang SC',
+      'Hiragino Sans GB',
+      'Microsoft YaHei',
+      'Segoe UI',
+      sans-serif;
+    scroll-behavior: smooth;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    caret-color: var(--accent);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: hidden;
+  }
+}
+
+/* 隐藏横向胶囊条滚动条 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 优雅细滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.5);
+}
+
+@layer components {
+  /* Bento 卡片表面：温润克制的层级质感 */
+  .bento-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+  }
+
+  .dark .bento-surface {
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.32),
+      inset 0 1px 0 rgba(255, 252, 245, 0.045);
+  }
+
+  /* 壁纸模式玻璃拟态层次 */
+  .has-wallpaper .bento-surface {
+    background-color: rgba(252, 251, 249, 0.82);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border-color: rgba(255, 255, 255, 0.55);
+  }
+
+  .dark .has-wallpaper .bento-surface {
+    background-color: rgba(25, 25, 23, 0.78);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border-color: rgba(244, 242, 236, 0.12);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

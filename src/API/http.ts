@@ -5,7 +5,7 @@ import { compareSync } from 'bcrypt-edge';
 // 定义D1数据库类型
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
-  exec(query: string): Promise<D1Result>;
+  exec(query: string): Promise<unknown>;
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
 }
 
@@ -98,6 +98,15 @@ export interface ImportResult {
   error?: string;
 }
 
+// 聚合首屏响应接口
+export interface BootstrapResponse {
+  authenticated: boolean;
+  authEnabled: boolean;
+  authRequiredForRead: boolean;
+  groups: GroupWithSites[];
+  configs: Record<string, string>;
+}
+
 // 新增用户登录接口
 export interface LoginRequest {
   username: string;
@@ -133,14 +142,27 @@ export class NavigationAPI {
     // 尝试自动修复缺失的字段 (即使已初始化也尝试执行，以修复旧版本数据库)
     try {
       await this.db.exec('ALTER TABLE groups ADD COLUMN is_public INTEGER DEFAULT 1;');
-    } catch {}
+    } catch {
+      // 列已存在时忽略
+    }
     try {
       await this.db.exec('ALTER TABLE sites ADD COLUMN is_public INTEGER DEFAULT 1;');
-    } catch {}
+    } catch {
+      // 列已存在时忽略
+    }
     try {
+      await this.db.exec('CREATE INDEX IF NOT EXISTS idx_groups_order ON groups(order_num);');
+      await this.db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_groups_public_order ON groups(is_public, order_num);'
+      );
+      await this.db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_sites_group_order ON sites(group_id, order_num);'
+      );
       await this.db.exec('CREATE INDEX IF NOT EXISTS idx_groups_is_public ON groups(is_public);');
       await this.db.exec('CREATE INDEX IF NOT EXISTS idx_sites_is_public ON sites(is_public);');
-    } catch {}
+    } catch {
+      // 索引已存在或表尚未创建时忽略
+    }
 
     // 首先检查数据库是否已初始化
     try {
@@ -162,13 +184,21 @@ export class NavigationAPI {
       `CREATE TABLE IF NOT EXISTS sites (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, icon TEXT, description TEXT, notes TEXT, order_num INTEGER NOT NULL, is_public INTEGER DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE);`
     );
 
-    // 创建全局配置表
-    await this.db.exec(`CREATE TABLE IF NOT EXISTS configs (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );`);
+    // 创建全局配置表（单行语句以兼容 D1 exec 按行解析）
+    await this.db.exec(
+      `CREATE TABLE IF NOT EXISTS configs (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);`
+    );
+
+    // 建表完成后补齐复合索引
+    await this.db.exec('CREATE INDEX IF NOT EXISTS idx_groups_order ON groups(order_num);');
+    await this.db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_groups_public_order ON groups(is_public, order_num);'
+    );
+    await this.db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_sites_group_order ON sites(group_id, order_num);'
+    );
+    await this.db.exec('CREATE INDEX IF NOT EXISTS idx_groups_is_public ON groups(is_public);');
+    await this.db.exec('CREATE INDEX IF NOT EXISTS idx_sites_is_public ON sites(is_public);');
 
     // 设置初始化标志
     await this.setConfig('DB_INITIALIZED', 'true');
@@ -456,12 +486,36 @@ export class NavigationAPI {
   }
 
   /**
-   * 获取所有分组及其站点 (使用 JOIN 优化,避免 N+1 查询)
-   * 返回格式: GroupWithSites[] (每个分组包含其站点数组)
+   * 构建分组及站点 JOIN 查询
    */
-  async getGroupsWithSites(): Promise<GroupWithSites[]> {
-    // 使用 LEFT JOIN 一次性获取所有数据
-    const query = `
+  private buildGroupsWithSitesQuery(onlyPublic: boolean): string {
+    if (onlyPublic) {
+      return `
+      SELECT
+        g.id as group_id,
+        g.name as group_name,
+        g.order_num as group_order,
+        g.is_public as group_is_public,
+        g.created_at as group_created_at,
+        g.updated_at as group_updated_at,
+        s.id as site_id,
+        s.name as site_name,
+        s.url as site_url,
+        s.icon as site_icon,
+        s.description as site_description,
+        s.notes as site_notes,
+        s.order_num as site_order,
+        s.is_public as site_is_public,
+        s.created_at as site_created_at,
+        s.updated_at as site_updated_at
+      FROM groups g
+      LEFT JOIN sites s ON g.id = s.group_id AND s.is_public = 1
+      WHERE g.is_public = 1
+      ORDER BY g.order_num ASC, s.order_num ASC
+    `;
+    }
+
+    return `
       SELECT
         g.id as group_id,
         g.name as group_name,
@@ -483,8 +537,10 @@ export class NavigationAPI {
       LEFT JOIN sites s ON g.id = s.group_id
       ORDER BY g.order_num ASC, s.order_num ASC
     `;
+  }
 
-    const result = await this.db.prepare(query).all<{
+  private mapJoinRowsToGroups(
+    rows: Array<{
       group_id: number;
       group_name: string;
       group_order: number;
@@ -501,13 +557,11 @@ export class NavigationAPI {
       site_is_public?: number;
       site_created_at: string | null;
       site_updated_at: string | null;
-    }>();
-
-    // 将查询结果转换为 GroupWithSites 格式
+    }>
+  ): GroupWithSites[] {
     const groupsMap = new Map<number, GroupWithSites>();
 
-    for (const row of result.results || []) {
-      // 如果分组不存在,创建它
+    for (const row of rows) {
       if (!groupsMap.has(row.group_id)) {
         groupsMap.set(row.group_id, {
           id: row.group_id,
@@ -520,7 +574,6 @@ export class NavigationAPI {
         });
       }
 
-      // 如果有站点数据,添加到分组的 sites 数组
       if (row.site_id !== null) {
         const group = groupsMap.get(row.group_id)!;
         group.sites.push({
@@ -540,6 +593,44 @@ export class NavigationAPI {
     }
 
     return Array.from(groupsMap.values());
+  }
+
+  /**
+   * 一次 D1 batch 并发读取首屏所需的分组站点和配置，消除多次 RTT
+   */
+  async getBootstrapData(onlyPublic: boolean): Promise<{
+    groups: GroupWithSites[];
+    configs: Record<string, string>;
+  }> {
+    const joinQuery = this.buildGroupsWithSitesQuery(onlyPublic);
+    const [groupsRes, configsRes] = await this.db.batch([
+      this.db.prepare(joinQuery),
+      this.db.prepare('SELECT key, value FROM configs'),
+    ]);
+
+    const rows = (groupsRes?.results || []) as Parameters<NavigationAPI['mapJoinRowsToGroups']>[0];
+    const groups = this.mapJoinRowsToGroups(rows);
+
+    const configs: Record<string, string> = {};
+    for (const row of (configsRes?.results || []) as Config[]) {
+      if (row.key !== 'DB_INITIALIZED') {
+        configs[row.key] = row.value;
+      }
+    }
+
+    return { groups, configs };
+  }
+
+  /**
+   * 获取所有分组及其站点 (使用 JOIN 优化,避免 N+1 查询)
+   * 返回格式: GroupWithSites[] (每个分组包含其站点数组)
+   */
+  async getGroupsWithSites(onlyPublic = false): Promise<GroupWithSites[]> {
+    const query = this.buildGroupsWithSitesQuery(onlyPublic);
+    const result = await this.db
+      .prepare(query)
+      .all<Parameters<NavigationAPI['mapJoinRowsToGroups']>[0][number]>();
+    return this.mapJoinRowsToGroups(result.results || []);
   }
 
   async getSite(id: number): Promise<Site | null> {
@@ -618,7 +709,7 @@ export class NavigationAPI {
     // 构建安全的参数化查询
     const query = `UPDATE sites SET ${updates.join(
       ', '
-    )} WHERE id = ? RETURNING id, group_id, name, url, icon, description, notes, order_num, created_at, updated_at`;
+    )} WHERE id = ? RETURNING id, group_id, name, url, icon, description, notes, order_num, is_public, created_at, updated_at`;
     params.push(id);
 
     const result = await this.db
@@ -658,6 +749,25 @@ export class NavigationAPI {
       .first<{ value: string }>();
 
     return result ? result.value : null;
+  }
+
+  async setConfigsBatch(entries: Record<string, string>): Promise<boolean> {
+    const pairs = Object.entries(entries);
+    if (pairs.length === 0) return true;
+
+    const statements = pairs.map(([key, value]) =>
+      this.db
+        .prepare(
+          `INSERT INTO configs (key, value, updated_at)
+           VALUES (?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(key)
+           DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP`
+        )
+        .bind(key, value, value)
+    );
+
+    const results = await this.db.batch(statements);
+    return results.every((r) => r.success);
   }
 
   async setConfig(key: string, value: string): Promise<boolean> {

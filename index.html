@@ -2,13 +2,29 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#1976d2" />
-    <meta name="description" content="个人导航站，整理和分享您喜爱的网站链接" />
-    <link rel="icon" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="NaviHive 个人极简导航站，快速整理与访问常用网站" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c1917'/%3E%3Crect x='7' y='7' width='8' height='8' rx='2' fill='%23f4f3ef'/%3E%3Crect x='17' y='7' width='8' height='8' rx='2' fill='%23f4f3ef' fill-opacity='.45'/%3E%3Crect x='7' y='17' width='8' height='8' rx='2' fill='%23f4f3ef' fill-opacity='.45'/%3E%3Crect x='17' y='17' width='8' height='8' rx='2' fill='%23e58555'/%3E%3C/svg%3E"
+    />
     <title>导航站</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('theme');
+          var dark = saved
+            ? saved === 'dark'
+            : window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (dark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body>
+  <body class="antialiased selection:bg-[#b84a1e]/15 selection:text-[#7c2d12] dark:selection:bg-[#e58555]/25 dark:selection:text-[#fde6d8]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

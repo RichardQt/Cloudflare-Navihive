@@ -1,372 +1,133 @@
-// src/components/SiteCard.tsx
-import { useState, memo } from 'react';
-import { Site } from '../API/http';
-import SiteSettingsModal from './SiteSettingsModal';
-import { useSortable } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-// 引入Material UI组件
-import {
-  Card,
-  CardContent,
-  CardActionArea,
-  Typography,
-  Skeleton,
-  IconButton,
-  Box,
-  Fade,
-} from '@mui/material';
-import SettingsIcon from '@mui/icons-material/Settings';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import React, { useState, useEffect, useMemo, memo } from 'react';
+import { ArrowUpRight, Pencil, Lock } from 'lucide-react';
+import type { Site } from '../API/http';
+import type { DensityMode } from '../constants/defaults';
+import { buildFaviconProxyUrl } from '../constants/defaults';
+import { getMonogramStyle, getDisplayHost } from '../utils/avatar';
+import type { ViewMode } from '../hooks/useNavigationData';
 
 interface SiteCardProps {
   site: Site;
-  onUpdate: (updatedSite: Site) => void;
-  onDelete: (siteId: number) => void;
-  isEditMode?: boolean;
-  viewMode?: 'readonly' | 'edit'; // 访问模式
-  index?: number;
-  iconApi?: string; // 添加iconApi属性
+  viewMode: ViewMode;
+  density: DensityMode;
+  onEdit: (site: Site) => void;
 }
 
-// 使用memo包装组件以减少不必要的重渲染
-const SiteCard = memo(function SiteCard({
-  site,
-  onUpdate,
-  onDelete,
-  isEditMode = false,
-  viewMode = 'edit', // 默认为编辑模式
-  index = 0,
-  iconApi, // 添加iconApi参数
-}: SiteCardProps) {
-  const [showSettings, setShowSettings] = useState(false);
-  const [iconError, setIconError] = useState(!site.icon);
-  const [imageLoaded, setImageLoaded] = useState(false);
+const SiteCard = memo(function SiteCard({ site, viewMode, density, onEdit }: SiteCardProps) {
+  const proxyUrl = useMemo(() => buildFaviconProxyUrl(site.url), [site.url]);
+  const primarySrc = site.icon?.trim() || proxyUrl || '';
 
-  // 使用dnd-kit的useSortable hook
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: `site-${site.id || index}`,
-    disabled: !isEditMode,
-  });
+  const [stage, setStage] = useState<'primary' | 'proxy' | 'fallback'>(() =>
+    primarySrc ? 'primary' : 'fallback'
+  );
 
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    zIndex: isDragging ? 9999 : 'auto',
-    opacity: isDragging ? 0.8 : 1,
-    position: 'relative' as const,
-  };
+  useEffect(() => {
+    setStage(primarySrc ? 'primary' : 'fallback');
+  }, [primarySrc]);
 
-  // 如果没有图标，使用首字母作为图标
-  const fallbackIcon = site.name.charAt(0).toUpperCase();
+  const currentSrc =
+    stage === 'primary'
+      ? primarySrc
+      : stage === 'proxy' && proxyUrl && proxyUrl !== primarySrc
+        ? proxyUrl
+        : null;
 
-  // 处理设置按钮点击
-  const handleSettingsClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // 阻止卡片点击事件
-    e.preventDefault(); // 防止默认行为
-    setShowSettings(true);
-  };
+  const monogram = useMemo(() => getMonogramStyle(site.name || site.url), [site.name, site.url]);
+  const host = useMemo(() => getDisplayHost(site.url), [site.url]);
+  const subtitle = site.description?.trim() || host;
+  const isCompact = density === 'compact';
 
-  // 处理关闭设置
-  const handleCloseSettings = () => {
-    setShowSettings(false);
-  };
-
-  // 处理卡片点击
-  const handleCardClick = () => {
-    if (!isEditMode && site.url) {
-      window.open(site.url, '_blank');
+  const handleImgError = () => {
+    if (stage === 'primary' && proxyUrl && proxyUrl !== primarySrc) {
+      setStage('proxy');
+    } else {
+      setStage('fallback');
     }
   };
 
-  // 处理图标加载错误
-  const handleIconError = () => {
-    setIconError(true);
+  const handleEditClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onEdit(site);
   };
-
-  // 处理图片加载完成
-  const handleImageLoad = () => {
-    setImageLoaded(true);
-  };
-
-  // 卡片内容
-  const cardContent = (
-    <Box
-      sx={{
-        height: '100%',
-        position: 'relative',
-        transition: 'transform 0.3s ease-in-out',
-        ...(!isEditMode && {
-          '&:hover': {
-            transform: 'translateY(-4px)',
-          },
-        }),
-      }}
-    >
-      <Card
-        sx={{
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          borderRadius: 3,
-          transition: 'box-shadow 0.3s ease-in-out',
-          border: '1px solid',
-          borderColor: 'divider',
-          boxShadow: isDragging ? 8 : 2,
-          '&:hover': !isEditMode
-            ? {
-                boxShadow: 5,
-              }
-            : {},
-          overflow: 'hidden',
-          backgroundColor: (theme) =>
-            theme.palette.mode === 'dark' ? 'rgba(33, 33, 33, 0.9)' : 'rgba(255, 255, 255, 0.9)',
-          backdropFilter: 'blur(5px)',
-        }}
-      >
-        {isEditMode ? (
-          <Box
-            sx={{
-              height: '100%',
-              p: { xs: 1.5, sm: 2 },
-              cursor: 'grab',
-              display: 'flex',
-              flexDirection: 'column',
-            }}
-          >
-            <Box position='absolute' top={8} right={8}>
-              <DragIndicatorIcon fontSize='small' color='primary' />
-            </Box>
-            {/* 图标和名称 */}
-            <Box display='flex' alignItems='center' mb={1}>
-              {!iconError && site.icon ? (
-                <Box position='relative' mr={1.5} width={32} height={32} flexShrink={0}>
-                  <Skeleton
-                    variant='rounded'
-                    width={32}
-                    height={32}
-                    sx={{
-                      display: !imageLoaded ? 'block' : 'none',
-                      position: 'absolute',
-                    }}
-                  />
-                  <Fade in={imageLoaded} timeout={500}>
-                    <Box
-                      component='img'
-                      src={site.icon}
-                      alt={site.name}
-                      sx={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 1,
-                        objectFit: 'cover',
-                      }}
-                      onError={handleIconError}
-                      onLoad={handleImageLoad}
-                    />
-                  </Fade>
-                </Box>
-              ) : (
-                <Box
-                  sx={{
-                    width: 32,
-                    height: 32,
-                    mr: 1.5,
-                    borderRadius: 1,
-                    bgcolor: 'primary.light',
-                    color: 'primary.main',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    border: 1,
-                    borderColor: 'primary.main',
-                    opacity: 0.8,
-                  }}
-                >
-                  {fallbackIcon}
-                </Box>
-              )}
-              <Typography
-                variant='subtitle1'
-                fontWeight='medium'
-                noWrap
-                sx={{
-                  fontSize: { xs: '0.875rem', sm: '1rem' },
-                }}
-              >
-                {site.name}
-              </Typography>
-            </Box>
-
-            {/* 描述 */}
-            <Typography
-              variant='body2'
-              color='text.secondary'
-              sx={{
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-                flexGrow: 1,
-                fontSize: { xs: '0.75rem', sm: '0.875rem' },
-              }}
-            >
-              {site.description || '暂无描述'}
-            </Typography>
-          </Box>
-        ) : (
-          <CardActionArea onClick={handleCardClick} sx={{ height: '100%' }}>
-            <CardContent
-              sx={{
-                position: 'relative',
-                height: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                p: { xs: 1.5, sm: 2 },
-                '&:last-child': { pb: { xs: 1.5, sm: 2 } },
-              }}
-            >
-              {/* 图标和名称 */}
-              <Box display='flex' alignItems='center' mb={1}>
-                {!iconError && site.icon ? (
-                  <Box position='relative' mr={1.5} width={32} height={32} flexShrink={0}>
-                    <Skeleton
-                      variant='rounded'
-                      width={32}
-                      height={32}
-                      sx={{
-                        display: !imageLoaded ? 'block' : 'none',
-                        position: 'absolute',
-                      }}
-                    />
-                    <Fade in={imageLoaded} timeout={500}>
-                      <Box
-                        component='img'
-                        src={site.icon}
-                        alt={site.name}
-                        sx={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: 1,
-                          objectFit: 'cover',
-                        }}
-                        onError={handleIconError}
-                        onLoad={handleImageLoad}
-                      />
-                    </Fade>
-                  </Box>
-                ) : (
-                  <Box
-                    sx={{
-                      width: 32,
-                      height: 32,
-                      mr: 1.5,
-                      borderRadius: 1,
-                      bgcolor: 'primary.light',
-                      color: 'primary.main',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      border: 1,
-                      borderColor: 'primary.main',
-                      opacity: 0.8,
-                    }}
-                  >
-                    {fallbackIcon}
-                  </Box>
-                )}
-                <Typography
-                  variant='subtitle1'
-                  fontWeight='medium'
-                  noWrap
-                  sx={{
-                    fontSize: { xs: '0.875rem', sm: '1rem' },
-                  }}
-                >
-                  {site.name}
-                </Typography>
-              </Box>
-
-              {/* 描述 */}
-              <Typography
-                variant='body2'
-                color='text.secondary'
-                sx={{
-                  display: '-webkit-box',
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: 'vertical',
-                  overflow: 'hidden',
-                  flexGrow: 1,
-                  fontSize: { xs: '0.75rem', sm: '0.875rem' },
-                }}
-              >
-                {site.description || '暂无描述'}
-              </Typography>
-
-              {/* 设置按钮 - 只在编辑模式显示 */}
-              {viewMode === 'edit' && (
-                <IconButton
-                  size='small'
-                  sx={{
-                    position: 'absolute',
-                    top: 8,
-                    right: 8,
-                    bgcolor: 'action.hover',
-                    opacity: 0,
-                    transition: 'opacity 0.2s',
-                    '&:hover': {
-                      bgcolor: 'action.selected',
-                    },
-                    '.MuiCardActionArea-root:hover &': {
-                      opacity: 1,
-                    },
-                  }}
-                  onClick={handleSettingsClick}
-                  aria-label='网站设置'
-                >
-                  <SettingsIcon fontSize='small' />
-                </IconButton>
-              )}
-            </CardContent>
-          </CardActionArea>
-        )}
-      </Card>
-    </Box>
-  );
-
-  if (isEditMode) {
-    return (
-      <>
-        <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
-          {cardContent}
-        </div>
-
-        {showSettings && (
-          <SiteSettingsModal
-            site={site}
-            onUpdate={onUpdate}
-            onDelete={onDelete}
-            onClose={handleCloseSettings}
-            iconApi={iconApi} // 传递iconApi给SiteSettingsModal
-          />
-        )}
-      </>
-    );
-  }
 
   return (
-    <>
-      {cardContent}
+    <a
+      href={site.url}
+      target='_blank'
+      rel='noopener noreferrer'
+      title={site.notes ? `${site.name} — ${site.notes}` : site.description || site.url}
+      className={`bento-surface group relative flex items-center gap-3 rounded-2xl transition-all duration-200 hover:-translate-y-0.5 hover:border-stone-400/65 hover:bg-[var(--bg-surface-hover)] hover:shadow-[0_6px_18px_-6px_rgba(28,25,23,0.1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 dark:hover:border-white/20 dark:hover:bg-[var(--bg-surface-hover)] dark:hover:shadow-[0_10px_24px_-8px_rgba(0,0,0,0.55)] ${
+        isCompact ? 'p-2.5' : 'p-3 sm:p-3.5'
+      }`}
+    >
+      {/* 图标底座 */}
+      <div
+        className={`flex shrink-0 items-center justify-center overflow-hidden rounded-xl border border-stone-900/[0.07] bg-[#f1efe9] dark:border-white/[0.08] dark:bg-white/[0.06] ${
+          isCompact ? 'h-9 w-9' : 'h-10 w-10'
+        }`}
+      >
+        {currentSrc ? (
+          <img
+            src={currentSrc}
+            alt=''
+            loading='lazy'
+            decoding='async'
+            onError={handleImgError}
+            className={
+              isCompact ? 'h-5 w-5 rounded-xs object-contain' : 'h-6 w-6 rounded-xs object-contain'
+            }
+          />
+        ) : (
+          <span
+            className={`flex h-full w-full items-center justify-center text-sm font-semibold ${monogram.bg} ${monogram.text}`}
+          >
+            {(site.name || '?').charAt(0).toUpperCase()}
+          </span>
+        )}
+      </div>
 
-      {showSettings && (
-        <SiteSettingsModal
-          site={site}
-          onUpdate={onUpdate}
-          onDelete={onDelete}
-          onClose={handleCloseSettings}
-          iconApi={iconApi} // 传递iconApi给SiteSettingsModal
-        />
+      {/* 文案信息 */}
+      <div className='min-w-0 flex-1'>
+        <div className={`flex items-center gap-1.5 ${viewMode === 'edit' ? 'pr-6' : 'pr-4'}`}>
+          <span
+            className={`truncate font-medium tracking-tight text-stone-900 transition-colors group-hover:text-[var(--accent)] dark:text-[#f2f0eb] ${
+              isCompact ? 'text-[13px]' : 'text-[14px]'
+            }`}
+          >
+            {site.name}
+          </span>
+          {site.is_public === 0 && (
+            <Lock
+              className='h-3 w-3 shrink-0 text-amber-700 dark:text-amber-400'
+              aria-label='私密站点'
+            />
+          )}
+        </div>
+
+        <p
+          className={`mt-0.5 text-stone-600 dark:text-[#a6a29a] ${
+            isCompact ? 'truncate text-[11px]' : 'line-clamp-1 text-xs'
+          }`}
+        >
+          {subtitle}
+        </p>
+      </div>
+
+      {/* 右上角微动效：外链箭头 / 编辑按钮 */}
+      {viewMode === 'edit' ? (
+        <button
+          type='button'
+          onClick={handleEditClick}
+          aria-label={`编辑 ${site.name}`}
+          className='absolute top-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent bg-[#fcfbf9]/90 text-stone-500 opacity-0 shadow-2xs transition group-hover:opacity-100 hover:border-stone-300 hover:text-stone-900 focus:opacity-100 dark:bg-[#23221f]/95 dark:text-stone-400 dark:hover:border-white/15 dark:hover:text-stone-100'
+        >
+          <Pencil className='h-3.5 w-3.5' />
+        </button>
+      ) : (
+        <ArrowUpRight className='pointer-events-none absolute top-3 right-3 h-3.5 w-3.5 translate-x-0.5 -translate-y-0.5 text-[var(--accent)] opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:translate-y-0 group-hover:opacity-100' />
       )}
-    </>
+    </a>
   );
 });
 
